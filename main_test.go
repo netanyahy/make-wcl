@@ -29,7 +29,7 @@ func TestRenderAndDeployWCLConf(t *testing.T) {
 		"rootfs = btrfs",
 		"bootloader = systemd-boot",
 		"amdgpu.modeset=1",
-		"mirrors = https://pkg.ptzcats.ru, http://192.168.5.45",
+		"mirrors = https://pkg.ptzcats.ru, https://pkg.wclinux.site, https://pkg.wclinux.top",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("rendered /etc/wcl.conf missing %q:\n%s", want, out)

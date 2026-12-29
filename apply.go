@@ -39,7 +39,31 @@ func parseWCLList(val string) []string {
 	return out
 }
 
+func cosmicLauncher(wm string) string {
+	switch strings.ToLower(strings.TrimSpace(wm)) {
+	case "cosmic":
+		return "wcl-start-cosmic"
+	case "wcl-cosmic":
+		return "wcl-start-wclcosmic"
+	}
+	return ""
+}
+
+func checkCosmic(root, launcher string) error {
+	for _, name := range []string{launcher, "wcl-start-cosmic", "start-cosmic", "cosmic-session", "cosmic-comp", "cosmic-panel"} {
+		file := applyRootPath(root, "/usr/bin/"+name)
+		if st, err := os.Stat(file); err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
+			return fmt.Errorf("missing COSMIC executable %s", file)
+		}
+	}
+	return nil
+}
+
 func wmPackagesAndExec(wm string) ([]string, string) {
+	// Native Wayland sessions must never be launched by xinit.
+	if cosmicLauncher(wm) != "" {
+		return []string{strings.ToLower(strings.TrimSpace(wm))}, ""
+	}
 	switch strings.ToLower(strings.TrimSpace(wm)) {
 	case "dwm", "my-dwm":
 		execBlock := "# Prefer a newer personal build until the next system install.\n" +
@@ -122,7 +146,7 @@ func desiredPackagesFromWCL(sec map[string]map[string]string) []string {
 		pkgs, _ := wmPackagesAndExec(wm)
 		add(pkgs...)
 	}
-	if comp := strings.ToLower(strings.TrimSpace(desk["compositor"])); comp == "picom" {
+	if comp := strings.ToLower(strings.TrimSpace(desk["compositor"])); comp == "picom" && cosmicLauncher(desk["wm"]) == "" {
 		add("picom")
 	}
 	switch strings.ToLower(strings.TrimSpace(desk["audio"])) {
@@ -906,6 +930,11 @@ func cmdApply(args []string) error {
 			}
 			missing = append(missing, p)
 		}
+		for _, p := range unknown {
+			if cosmicLauncher(p) != "" {
+				return fmt.Errorf("%s unavailable in index, run fertege sync", p)
+			}
+		}
 		if len(unknown) > 0 {
 			fmt.Printf("[warn] Not in fertege index (skipped): %s\n", strings.Join(unknown, ", "))
 		}
@@ -939,6 +968,14 @@ func cmdApply(args []string) error {
 		}
 	}
 
+	if launcher := cosmicLauncher(desk["wm"]); launcher != "" {
+		if !dryRun && !noPkg {
+			if err := checkCosmic(root, launcher); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("[info] Wayland: run %s from a TTY or select the session at login.\n", launcher)
+	}
 	// 7b. Configure privilege escalation (sudo / doas / both)
 	if suMode := strings.TrimSpace(sys["su"]); suMode != "" {
 		applyPrivilegeEscalation(root, suMode, dryRun)

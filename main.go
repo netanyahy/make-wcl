@@ -18,12 +18,13 @@ import (
 const (
 	confPath   = "/etc/make-wcl.conf"
 	squashPath = "/wcl-iso/wcl/rootfs.squashfs"
-	version    = "1.8.0"
+	version    = "1.10.0"
 )
 
 var wclConfPath = "/etc/wcl.conf"
 
 type Config struct {
+	MirrorOrder      string // ordered IDs, empty until confirmed
 	PartMode         string // auto | manual
 	Disk             string // e.g. /dev/nvme0n1
 	RootPart         string // manual mode
@@ -42,7 +43,7 @@ type Config struct {
 	Username         string
 	UserPass         string
 	Video            string
-	Desktop          string // minimal | my-dwm | fluxbox
+	Desktop          string // minimal | my-dwm | fluxbox | xfce | kde | gnome | cosmic | wcl-cosmic
 	RefreshRate      string // auto | 60 | 75 | 120 | 144 | 165 | 180 | 240
 	Metapackages     string // space-separated: audio-bt dev-tools net-media wifi-date
 	Bootloader       string // grub | systemd-boot
@@ -90,6 +91,8 @@ func loadConfig() (Config, error) {
 		}
 		k, v := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
 		switch k {
+		case "MIRROR_ORDER":
+			cfg.MirrorOrder = v
 		case "PART_MODE":
 			cfg.PartMode = v
 		case "DISK":
@@ -146,6 +149,7 @@ func loadConfig() (Config, error) {
 func saveConfig(cfg Config) error {
 	lines := []string{
 		"# White Cat Linux (WCL) Installer Configuration",
+		"MIRROR_ORDER=" + cfg.MirrorOrder,
 		"PART_MODE=" + cfg.PartMode,
 		"DISK=" + cfg.Disk,
 		"ROOT_PART=" + cfg.RootPart,
@@ -256,9 +260,10 @@ func menuDialog(cfg *Config) error {
 			"--backtitle", "White Cat Linux (WCL) — fertege",
 			"--title", "make-wcl — System Configuration (fertege)",
 			"--menu", "Use arrow keys to navigate, Enter to configure, Save & Exit when ready:",
-			"22", "76", "11",
+			"22", "76", "12",
 			"1", "Disk & Swap        ["+diskInfo+" | swap="+cfg.SwapSize+"]",
 			"2", "Root Filesystem    ["+cfg.RootFS+"]",
+			"M", "Mirrors            ["+cfg.mirrorLabel()+"]",
 			"3", "Kernel             ["+kernLabel+"]",
 			"4", "Hostname & Users   ["+cfg.Hostname+" | user="+cfg.Username+"]",
 			"5", "Desktop / WM       ["+cfg.Desktop+" | "+cfg.RefreshRate+"Hz]",
@@ -323,7 +328,12 @@ func menuDialog(cfg *Config) error {
 			if c == 0 {
 				cfg.RootFS = fs
 			}
+		case "M":
+			mirrorMenu(cfg, true)
 		case "3":
+			if !ensureMirrors(cfg, true) {
+				continue
+			}
 			if err := kernelMenu(cfg, true); err != nil {
 				runDialog("--msgbox", err.Error(), "10", "64")
 			}
@@ -348,16 +358,18 @@ func menuDialog(cfg *Config) error {
 				}
 			}
 		case "5":
-			de, c := runDialog("--title", "Desktop / Window Manager", "--menu", "Select desktop environment / window manager:", "16", "72", "6",
+			de, c := runDialog("--title", "Desktop / Window Manager", "--menu", "Select desktop environment / window manager:", "18", "76", "8",
 				"my-dwm", "White Cat Linux dwm + st + picom + wcl-shot + wallpaper",
 				"xfce", "XFCE 4.20 desktop environment (wcl-xfce)",
 				"kde", "KDE Plasma 6 desktop environment (wcl-kde)",
 				"gnome", "GNOME 51 desktop environment - Wayland (wcl-gnome)",
+				"cosmic", "COSMIC - Wayland",
+				"wcl-cosmic", "COSMIC - WCL Glass + Papirus Dark (Wayland)",
 				"fluxbox", "Lightweight Fluxbox window manager",
 				"minimal", "Minimal TTY only (no X11)")
 			if c == 0 {
 				cfg.Desktop = de
-				if de != "minimal" {
+				if de != "minimal" && cosmicLauncher(de) == "" {
 					hz, hc := runDialog("--title", "Monitor Refresh Rate (Hz)", "--menu", "Select monitor refresh rate for Xorg:", "16", "56", "8",
 						"auto", "Auto (Xorg default)",
 						"60", "60 Hz",
@@ -413,6 +425,9 @@ func menuDialog(cfg *Config) error {
 				runDialog("--msgbox", err.Error(), "10", "64")
 			}
 		case "S":
+			if !ensureMirrors(cfg, true) {
+				continue
+			}
 			if err := cfg.checkVideo(); err != nil {
 				runDialog("--msgbox", err.Error(), "9", "65")
 				continue
@@ -447,6 +462,9 @@ func menuPlain(cfg *Config) error {
 		cfg.SwapPart = readLine("Swap partition (optional)", cfg.SwapPart)
 	}
 	cfg.RootFS = readLine("Root filesystem (ext4/xfs/btrfs)", cfg.RootFS)
+	if !mirrorMenu(cfg, false) {
+		return nil
+	}
 	if err := kernelMenu(cfg, false); err != nil {
 		return err
 	}
@@ -460,7 +478,7 @@ func menuPlain(cfg *Config) error {
 	if err := videoMenu(cfg, false); err != nil {
 		return err
 	}
-	cfg.Desktop = readLine("Desktop (my-dwm/fluxbox/minimal)", cfg.Desktop)
+	cfg.Desktop = readLine("Desktop (my-dwm/xfce/kde/gnome/cosmic/wcl-cosmic/fluxbox/minimal)", cfg.Desktop)
 	if cfg.Desktop == "my-dwm" || cfg.Desktop == "fluxbox" {
 		cfg.RefreshRate = readLine("Monitor refresh rate Hz (auto/60/75/120/144/165/180/240)", cfg.RefreshRate)
 	}
@@ -582,7 +600,7 @@ func (cfg Config) kernelLabel() string {
 		return "Live ISO"
 	}
 	if cfg.KernelVersion == "" {
-		return "Choose from pkg.ptzcats.ru"
+		return "Choose from mirrors"
 	}
 	pkg := cfg.KernelPkg
 	if pkg == "" {
@@ -611,7 +629,7 @@ func chooseKernel(cfg *Config, data []byte, dialog bool) error {
 	if err != nil {
 		return err
 	}
-	title := "Kernels from pkg.ptzcats.ru"
+	title := "Kernels from selected mirrors"
 	if len(options) == 0 {
 		title = "No repository kernels available"
 	}
@@ -683,7 +701,11 @@ func kernelMenu(cfg *Config, dialog bool) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	if err := stageMirrors(dir, *cfg); err != nil {
+		return err
+	}
 	cmd := exec.Command("fertege", "--root", dir, "sync")
+	cmd.Env = append(os.Environ(), "WCL_PKG_REPO="+cfg.mirrorURLs(), "WCL_PKG_FALLBACK_IP=")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return chooseKernel(cfg, []byte("{}"), dialog)
@@ -1203,14 +1225,6 @@ func renderWCLConf(cfg Config) string {
 			editor = "vim"
 		}
 	}
-	mirrors := strings.TrimSpace(os.Getenv("WCL_PKG_REPO"))
-	if mirrors == "" {
-		mirrors = "https://pkg.ptzcats.ru, http://192.168.5.45"
-	}
-	fallbackIP := strings.TrimSpace(os.Getenv("WCL_PKG_FALLBACK_IP"))
-	if fallbackIP == "" {
-		fallbackIP = "192.168.5.45"
-	}
 	swapEnabled := cfg.SwapSize != "" && cfg.SwapSize != "0"
 	swappiness := "10"
 	if !swapEnabled {
@@ -1225,10 +1239,7 @@ func renderWCLConf(cfg Config) string {
 
 [pkg]
 # Repository mirrors in priority order (URLs or IPs, comma-separated).
-mirrors = %s
-fallback_ip = %s
-allow_insecure_http = true
-proxy =
+%sproxy =
 connect_timeout = 5
 timeout = 120
 retries = 2
@@ -1275,6 +1286,7 @@ wifi_backend = wpa_supplicant
 
 
 [desktop]
+# wm: dwm, xfce, kde, gnome, cosmic, wcl-cosmic, fluxbox, none
 wm = %s
 compositor = %s
 xkb_layout = us,ru
@@ -1305,7 +1317,7 @@ cflags = -O2 -march=native -pipe
 auto_index = true
 `,
 		version,
-		mirrors, fallbackIP,
+		mirrorSettings(cfg),
 		hostname, editor, strings.TrimSpace(cfg.Metapackages),
 		wm, compositor, refreshRate, audio, gpuDriver,
 		cfg.InstalledRelease, cfg.RootFS, cfg.Bootloader, cfg.videoArgs(), swappiness,
@@ -1387,6 +1399,8 @@ func applyWCLConfToConfig(path string, cfg *Config) error {
 				cfg.Desktop = "xfce"
 			case "kde", "plasma", "wcl-kde":
 				cfg.Desktop = "kde"
+			case "cosmic", "wcl-cosmic":
+				cfg.Desktop = v
 			case "gnome", "wcl-gnome":
 				cfg.Desktop = "gnome"
 			case "fluxbox":
@@ -1507,7 +1521,7 @@ func deployWCLConf(root string, cfg Config) error {
 	}
 	if cfg.WCLConfMode == "custom" {
 		if data, err := os.ReadFile(wclConfPath); err == nil && len(data) > 0 {
-			return os.WriteFile(dst, data, 0644)
+			return os.WriteFile(dst, []byte(mergeMirrors(string(data), cfg)), 0644)
 		}
 	}
 	return os.WriteFile(dst, []byte(renderWCLConf(cfg)), 0644)
@@ -1629,6 +1643,21 @@ func cmdInstall(resume bool) error {
 	if _, err := os.Stat(squashPath); err != nil {
 		return fmt.Errorf("%s not found; boot from WCL Live ISO", squashPath)
 	}
+	if !validOrder(cfg.MirrorOrder) {
+		if !mirrorMenu(&cfg, hasDialog()) {
+			return fmt.Errorf("mirror selection cancelled")
+		}
+		if err := saveConfig(cfg); err != nil {
+			return err
+		}
+	}
+	// Scope overrides to this installer process, including commands run via sh.
+	if err := os.Setenv("WCL_PKG_REPO", cfg.mirrorURLs()); err != nil {
+		return err
+	}
+	if err := os.Unsetenv("WCL_PKG_FALLBACK_IP"); err != nil {
+		return err
+	}
 	uefi := isUEFI()
 	pRoot, pEfi, pSwap, disk := cfg.RootPart, cfg.EfiPart, cfg.SwapPart, cfg.Disk
 	if resume {
@@ -1655,6 +1684,7 @@ func cmdInstall(resume bool) error {
 		return err
 	}
 	fmt.Println("=== make-wcl install summary ===")
+	fmt.Println("  Mirrors    :", cfg.mirrorURLs())
 	fmt.Println("  Graphics   :", cfg.Video)
 	fmt.Printf("  Mode/Disk  : %s (%s %s)\n", cfg.PartMode, cfg.Disk, pRoot)
 	fmt.Printf("  Filesystem : %s (swap=%s)\n", cfg.RootFS, cfg.SwapSize)
@@ -1684,6 +1714,9 @@ func cmdInstall(resume bool) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	if err := stageMirrors(stage, cfg); err != nil {
+		return err
+	}
 	fetchErr := fetchManager(stage)
 	if fetchErr != nil {
 		_ = runStep(`for i in $(ls /sys/class/net 2>/dev/null); do case "$i" in lo|dummy*|ifb*|tun*|tap*) continue;; esac; ip link set "$i" up 2>/dev/null || true; dhcpcd -1 -t 6 "$i" >/dev/null 2>&1 || true; done`)
@@ -1789,8 +1822,8 @@ func cmdInstall(resume bool) error {
 			}
 		}
 
-		// [3/7] Extract base & install from pkg.ptzcats.ru
-		fmt.Println("\n[3/7] Extracting base system and syncing packages from pkg.ptzcats.ru...")
+		// [3/7] Extract base & install from selected mirrors
+		fmt.Println("\n[3/7] Extracting base system and syncing packages from selected mirrors...")
 		if err := runStep(fmt.Sprintf("unsquashfs -f -d /mnt %q && (rmdir /mnt/wcl-iso 2>/dev/null || true)", squashPath)); err != nil {
 			return err
 		}
@@ -1804,13 +1837,18 @@ find /mnt/usr/local/bin -maxdepth 1 -type l -lname '/nix/*' -delete 2>/dev/null 
 				return fmt.Errorf("install fertege: %w", err)
 			}
 			if err := deployWCLConf("/mnt", cfg); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: failed to write /mnt/etc/wcl.conf: %v\n", err)
+				return fmt.Errorf("write /mnt/etc/wcl.conf: %w", err)
 			}
 			if err := runStep(`SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt /mnt/usr/bin/fertege --root /mnt -a -y glibc gcc gcc-g++ binutils make bash coreutils util-linux e2fsprogs iproute2 dhcpcd iw wpa_supplicant dosfstools efibootmgr squashfs-tools mkinitrd cpio dbus elogind sudo curl openssl ca-certificates xz tar gzip zstd zlib grep sed gawk findutils diffutils shadow procps-ng kbd less nano vim grub eudev kmod`); err != nil {
 				return fmt.Errorf("installation step failed: %w", err)
 			}
 		}
 
+	}
+	if resume || !netOK {
+		if err := deployWCLConf("/mnt", cfg); err != nil {
+			return err
+		}
 	}
 	// [4/7] Kernel
 	fmt.Println("\n[4/7] Installing kernel...")
@@ -1892,7 +1930,7 @@ find /mnt/usr/local/bin -maxdepth 1 -type l -lname '/nix/*' -delete 2>/dev/null 
 	osRelease := "NAME=\"White Cat Linux\"\nVERSION=\"" + kernel + "\"\nID=wcl\nID_LIKE=lfs\nPRETTY_NAME=\"White Cat Linux (" + kernel + ")\"\nVERSION_ID=\"" + strings.Split(kernel, "-")[0] + "\"\nHOME_URL=\"https://wcl.ptzcats.ru/\"\n"
 	_ = os.WriteFile("/mnt/etc/os-release", []byte(osRelease), 0644)
 	if err := deployWCLConf("/mnt", cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: failed to write /mnt/etc/wcl.conf: %v\n", err)
+		return fmt.Errorf("write /mnt/etc/wcl.conf: %w", err)
 	}
 	wclSec, _ := parseWCLConf("/mnt/etc/wcl.conf")
 	applySystemWCLSettings("/mnt", wclSec)
@@ -2122,7 +2160,21 @@ monitor.bluez.rules = [
 		_ = os.Symlink("../init.d/bluetooth", "/mnt/etc/rc.d/rc3.d/S17bluetooth")
 	}
 
-	if cfg.Desktop != "minimal" {
+	if launcher := cosmicLauncher(cfg.Desktop); launcher != "" {
+		if cfg.Desktop != "cosmic" && cfg.Desktop != "wcl-cosmic" {
+			return fmt.Errorf("invalid COSMIC profile %q", cfg.Desktop)
+		}
+		if !netOK {
+			return fmt.Errorf("%s requires a network connection to install", cfg.Desktop)
+		}
+		if err := runStep("SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt /mnt/usr/bin/fertege --root /mnt -a -y " + cfg.Desktop); err != nil {
+			return fmt.Errorf("install %s: %w", cfg.Desktop, err)
+		}
+		if err := checkCosmic("/mnt", launcher); err != nil {
+			return err
+		}
+		fmt.Printf("Wayland: run %s from a TTY after login.\n", launcher)
+	} else if cfg.Desktop != "minimal" {
 		xkbLayout := strings.TrimSpace(wclSec["desktop"]["xkb_layout"])
 		if xkbLayout == "" {
 			xkbLayout = "us,ru"
