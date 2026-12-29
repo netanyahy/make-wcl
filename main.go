@@ -18,7 +18,7 @@ import (
 const (
 	confPath   = "/etc/make-wcl.conf"
 	squashPath = "/wcl-iso/wcl/rootfs.squashfs"
-	version    = "1.10.1"
+	version    = "1.10.2"
 )
 
 var wclConfPath = "/etc/wcl.conf"

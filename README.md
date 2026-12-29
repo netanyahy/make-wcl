@@ -1,4 +1,4 @@
-# make-wcl 1.10.1
+# make-wcl 1.10.2
 
 Установщик и конфигуратор White Cat Linux. Для установки с Live ISO нужны права root и [Fertege](https://github.com/netanyahy/fertege-pkg) 1.1.0.
 
