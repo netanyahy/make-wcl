@@ -1,4 +1,4 @@
-# make-wcl 1.10.0
+# make-wcl 1.10.1
 
 Установщик и конфигуратор White Cat Linux. Для установки с Live ISO нужны права root и [Fertege](https://github.com/netanyahy/fertege-pkg) 1.1.0.
 
@@ -13,7 +13,7 @@
 | Начальный приоритет | Зеркало | Метка |
 | --- | --- | --- |
 | 1 | https://pkg.ptzcats.ru | RU |
-| 2 | https://pkg.wclinux.site | RN |
+| 2 | https://pkg.wclinux.site | EN |
 | 3 | https://pkg.wclinux.top | RU |
 
 Пункт **L · Direct IP** добавляет в конец списка `http://192.168.5.45`. Его можно переместить на любое место. Этот адрес доступен только в локальной сети. Включайте его только в доверенной сети, поскольку HTTP не шифрует трафик. Повторный выбор **L** удаляет IP.

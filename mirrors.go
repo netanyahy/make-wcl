@@ -15,7 +15,7 @@ const defaultOrder = "123"
 
 var mirrors = map[byte]struct{ url, region string }{
 	'1': {"https://pkg.ptzcats.ru", "RU"},
-	'2': {"https://pkg.wclinux.site", "RN"},
+	'2': {"https://pkg.wclinux.site", "EN"},
 	'3': {"https://pkg.wclinux.top", "RU"},
 	'4': {"http://192.168.5.45", "LAN / HTTP"},
 }
